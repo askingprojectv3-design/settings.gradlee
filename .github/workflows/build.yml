@@ -1,0 +1,75 @@
+name: Build AVIX AI
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Siapkan project (ekstrak zip jika perlu)
+        run: |
+          set -e
+          if ! find . -name settings.gradle -not -path './.git/*' | grep -q .; then
+            Z=$(ls *.zip 2>/dev/null | head -n 1 || true)
+            if [ -z "$Z" ]; then
+              echo "::error::Project belum ada di repo. Unggah isi project (bukan hanya file zip-nya) ke folder utama repo, termasuk folder .github yang tersembunyi."
+              exit 1
+            fi
+            echo "Mengekstrak: $Z"
+            unzip -o "$Z" -d project
+          fi
+          echo "settings.gradle ditemukan di:"
+          find . -name settings.gradle -not -path './.git/*'
+
+      - name: Terima lisensi & pasang platform Android
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Build APK
+        run: |
+          S=$(find . -name settings.gradle -not -path './.git/*' | head -n 1)
+          cd "$(dirname "$S")"
+          gradle --no-daemon clean assembleDebug --stacktrace --info
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AVIXAI-APK
+          path: "**/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error
+
+      - name: Simpan laporan error (jika build gagal)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: laporan-error
+          path: |
+            **/build/reports/**
+            **/build/outputs/logs/**
+          if-no-files-found: ignore
